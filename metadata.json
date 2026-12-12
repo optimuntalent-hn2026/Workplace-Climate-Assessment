@@ -1,0 +1,6 @@
+{
+  "name": "Workplace Climate Assessment by Optimun Talent",
+  "description": "Plataforma analítica y de consultoría organizacional para evaluación de clima laboral, personalización de instrumentos por cliente, campañas por correo electrónico y planes de mejora con IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
