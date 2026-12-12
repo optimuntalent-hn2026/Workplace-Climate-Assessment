@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { getInvitationByToken, completeSurveySubmission } from '../utils/surveyCampaignStore';
 import { getStoredClients } from '../utils/authStore';
-import { ITEMS_OFICIALES, DIMENSIONES_OFICIALES, DEPARTAMENTOS_OFICIALES, ESCALAS_TEXTO } from '../data/instrumentoOficial';
+import { ITEMS_OFICIALES, DIMENSIONES_OFICIALES, DEPARTAMENTOS_OFICIALES } from '../data/instrumentoOficial';
 import { SurveyItem } from '../types/climate';
 import { OptimumTalentLogo } from './OptimumTalentLogo';
-import { ShieldCheck, CheckCircle2, AlertCircle, ArrowRight, ArrowLeft, Send, Lock, Clock, Building2, UserCheck } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, AlertCircle, ArrowRight, ArrowLeft, Send, Lock, UserCheck } from 'lucide-react';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface EmployeeSurveyViewProps {
   initialToken?: string;
@@ -13,10 +14,23 @@ interface EmployeeSurveyViewProps {
 
 export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
   initialToken = '',
-  onExit,
 }) => {
+  const {
+    authReady,
+    firebaseUser,
+    signInWithGoogle,
+    lookupInvitationByTokenCloud,
+    submitSurveyResponseAtomicCloud,
+    cloudClients,
+  } = useFirebase();
+
   const [tokenInput, setTokenInput] = useState<string>(initialToken);
+  const [urlClientId, setUrlClientId] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('c') || '';
+  });
   const [invitation, setInvitation] = useState<any | null>(null);
+  const [isCloudInvitation, setIsCloudInvitation] = useState<boolean>(false);
   const [tokenVerified, setTokenVerified] = useState<boolean>(false);
   const [alreadyCompleted, setAlreadyCompleted] = useState<boolean>(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
@@ -37,25 +51,45 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
   // Active items for this client
   const [clientItems, setClientItems] = useState<SurveyItem[]>(ITEMS_OFICIALES);
 
-  // Check URL token on load
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlToken = urlParams.get('token') || initialToken;
-    if (urlToken) {
-      setTokenInput(urlToken);
-      verifyToken(urlToken);
-    }
-  }, [initialToken]);
-
-  const verifyToken = (tokenToVerify: string) => {
+  const verifyToken = useCallback(async (tokenToVerify: string, explicitClientId?: string) => {
     setTokenError(null);
+    const targetClientId = explicitClientId || urlClientId;
+
+    // 1. Try Cloud Firestore if authenticated and clientId is known
+    if (firebaseUser && firebaseUser.emailVerified && targetClientId) {
+      try {
+        const cloudInv = await lookupInvitationByTokenCloud(targetClientId, tokenToVerify);
+        if (cloudInv) {
+          setIsCloudInvitation(true);
+          if (cloudInv.status === 'completed') {
+            setAlreadyCompleted(true);
+            setInvitation(cloudInv);
+            setTokenVerified(true);
+            return;
+          }
+          setInvitation(cloudInv);
+          setTokenVerified(true);
+          setAlreadyCompleted(false);
+          return;
+        }
+      } catch (err) {
+        console.warn('Cloud invitation lookup fallback to local:', err);
+      }
+    }
+
+    // 2. Fallback to local store
     const found = getInvitationByToken(tokenToVerify);
     if (!found) {
-      setTokenError('Token o código de invitación no válido. Verifica el enlace recibido en tu correo.');
+      setTokenError(
+        targetClientId && !firebaseUser
+          ? 'Inicia sesión con tu correo Google corporativo para validar tu invitación en la nube o verifica el código recibido.'
+          : 'Token o código de invitación no válido. Verifica el enlace recibido en tu correo.'
+      );
       setTokenVerified(false);
       return;
     }
 
+    setIsCloudInvitation(false);
     if (found.status === 'completed') {
       setAlreadyCompleted(true);
       setInvitation(found);
@@ -68,7 +102,7 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
     setAlreadyCompleted(false);
 
     // Load client items if customized by Master Admin
-    const clients = getStoredClients();
+    const clients = cloudClients.length > 0 ? cloudClients : getStoredClients();
     const client = clients.find((c) => c.id === found.clientId);
     if (client) {
       let items = [...ITEMS_OFICIALES];
@@ -80,12 +114,32 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
       }
       setClientItems(items);
     }
-  };
+  }, [urlClientId, firebaseUser, lookupInvitationByTokenCloud, cloudClients]);
+
+  // Check URL token on load
+  useEffect(() => {
+    if (!authReady) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlToken = urlParams.get('token') || initialToken;
+    const cParam = urlParams.get('c') || '';
+    if (cParam) setUrlClientId(cParam);
+    if (urlToken) {
+      setTokenInput(urlToken);
+      void verifyToken(urlToken, cParam);
+    }
+  }, [initialToken, authReady, verifyToken]);
 
   const handleManualTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tokenInput.trim()) return;
-    verifyToken(tokenInput.trim());
+    void verifyToken(tokenInput.trim());
+  };
+
+  const handleGoogleVerifyAndOpen = async () => {
+    const user = await signInWithGoogle();
+    if (user && tokenInput.trim()) {
+      void verifyToken(tokenInput.trim());
+    }
   };
 
   const handleAnswerChange = (itemId: number, val: number) => {
@@ -100,7 +154,7 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
   const totalItemsCount = clientItems.length;
   const progressPercent = Math.round((answeredCount / (totalItemsCount || 1)) * 100);
 
-  const handleSubmitSurvey = () => {
+  const handleSubmitSurvey = async () => {
     if (answeredCount < totalItemsCount) {
       setSubmitError(`Por favor responde todas las preguntas antes de enviar (respondidas ${answeredCount} de ${totalItemsCount}).`);
       return;
@@ -109,20 +163,35 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
     setIsSubmitting(true);
     setSubmitError(null);
 
-    const res = completeSurveySubmission(invitation.token, {
-      department,
-      seniority,
-      gender,
-      roleCategory,
-      answers,
-    });
+    try {
+      if (isCloudInvitation && firebaseUser && invitation?.clientId) {
+        await submitSurveyResponseAtomicCloud(invitation.clientId, invitation, {
+          department,
+          seniority,
+          gender,
+          roleCategory,
+          answers,
+        });
+        setCurrentStep('submitted');
+      } else {
+        const res = completeSurveySubmission(invitation.token, {
+          department,
+          seniority,
+          gender,
+          roleCategory,
+          answers,
+        });
 
-    setIsSubmitting(false);
-
-    if (res.success) {
-      setCurrentStep('submitted');
-    } else {
-      setSubmitError(res.error || 'Error al enviar la encuesta.');
+        if (res.success) {
+          setCurrentStep('submitted');
+        } else {
+          setSubmitError(res.error || 'Error al enviar la encuesta.');
+        }
+      }
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Error al registrar tu respuesta en Firestore.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -165,6 +234,16 @@ export const EmployeeSurveyView: React.FC<EmployeeSurveyViewProps> = ({
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          {!firebaseUser && (
+            <button
+              type="button"
+              onClick={handleGoogleVerifyAndOpen}
+              className="mt-3 w-full py-2 px-4 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Verificar correo con Google (Firebase)</span>
+            </button>
+          )}
 
           <div className="mt-6 pt-4 border-t border-slate-700/60 text-[11px] text-slate-500 flex items-center justify-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-teal-400" />

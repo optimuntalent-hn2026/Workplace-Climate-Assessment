@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ActionPlanItem, EmployeeResponse } from '../types/climate';
 import { PLANES_ACCION_INICIALES, DIMENSIONES_OFICIALES } from '../data/instrumentoOficial';
 import { exportActionPlanToCSV, exportGanttToMermaid, analyzeClimateResponses } from '../utils/climateAnalytics';
-import { Calendar, Plus, Sparkles, Download, Code, CheckCircle, Clock, AlertTriangle, Filter, Edit3, Trash2, ChevronRight, BarChart2, Loader2 } from 'lucide-react';
+import { Plus, Sparkles, Download, Code, Filter, Edit3, Trash2, Loader2 } from 'lucide-react';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface Mode4ActionPlanGanttProps {
   responses: EmployeeResponse[];
   initialDimensionFilter?: string;
+  clientId?: string;
 }
 
 export const Mode4ActionPlanGantt: React.FC<Mode4ActionPlanGanttProps> = ({
   responses,
   initialDimensionFilter,
+  clientId,
 }) => {
+  const { authReady, firebaseUser, fetchActionPlansCloud, saveActionPlanCloud, deleteActionPlanCloud } = useFirebase();
   const [planItems, setPlanItems] = useState<ActionPlanItem[]>(PLANES_ACCION_INICIALES);
   const [selectedDimension, setSelectedDimension] = useState<string>(initialDimensionFilter || 'all');
   const [selectedPhase, setSelectedPhase] = useState<string>('all');
@@ -37,6 +41,21 @@ export const Mode4ActionPlanGantt: React.FC<Mode4ActionPlanGanttProps> = ({
   const [formPhase, setFormPhase] = useState<'Inicio / Preparación' | 'Ejecución de Iniciativas' | 'Monitoreo de Avance' | 'Re-evaluación y Cierre'>('Inicio / Preparación');
   const [formKpi, setFormKpi] = useState<string>('');
   const [formResources, setFormResources] = useState<string>('');
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !clientId) return;
+    let cancelled = false;
+    fetchActionPlansCloud(clientId)
+      .then((cloudPlans) => {
+        if (!cancelled && cloudPlans.length > 0) {
+          setPlanItems(cloudPlans);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, clientId, fetchActionPlansCloud]);
 
   const stats = analyzeClimateResponses(responses);
 
@@ -88,35 +107,33 @@ export const Mode4ActionPlanGantt: React.FC<Mode4ActionPlanGanttProps> = ({
     setShowModal(true);
   };
 
-  const handleSaveModal = (e: React.FormEvent) => {
+  const handleSaveModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formActivity.trim()) return;
 
     if (editingItem) {
-      setPlanItems((prev) =>
-        prev.map((it) =>
-          it.id === editingItem.id
-            ? {
-                ...it,
-                dimension: formDimension,
-                itemId: formItemId ? parseInt(formItemId) : undefined,
-                priority: formPriority,
-                activity: formActivity,
-                objective: formObjective,
-                responsible: formResponsible,
-                startDate: formStartDate,
-                endDate: formEndDate,
-                progress: formProgress,
-                phase: formPhase,
-                kpi: formKpi,
-                resources: formResources,
-              }
-            : it
-        )
-      );
+      const updatedItem: ActionPlanItem = {
+        ...editingItem,
+        dimension: formDimension,
+        itemId: formItemId ? parseInt(formItemId) : undefined,
+        priority: formPriority,
+        activity: formActivity,
+        objective: formObjective,
+        responsible: formResponsible,
+        startDate: formStartDate,
+        endDate: formEndDate,
+        progress: formProgress,
+        phase: formPhase,
+        kpi: formKpi,
+        resources: formResources,
+      };
+      setPlanItems((prev) => prev.map((it) => (it.id === editingItem.id ? updatedItem : it)));
+      if (firebaseUser && firebaseUser.emailVerified && clientId) {
+        await saveActionPlanCloud(clientId, updatedItem, false);
+      }
     } else {
       const newItem: ActionPlanItem = {
-        id: `ACT-${String(planItems.length + 1).padStart(2, '0')}`,
+        id: `ACT-${Date.now().toString().slice(-6)}`,
         dimension: formDimension,
         itemId: formItemId ? parseInt(formItemId) : undefined,
         priority: formPriority,
@@ -131,19 +148,33 @@ export const Mode4ActionPlanGantt: React.FC<Mode4ActionPlanGanttProps> = ({
         resources: formResources,
       };
       setPlanItems((prev) => [...prev, newItem]);
+      if (firebaseUser && firebaseUser.emailVerified && clientId) {
+        await saveActionPlanCloud(clientId, newItem, true);
+      }
     }
 
     setShowModal(false);
   };
 
-  const handleDeleteItem = (id: string) => {
+  const handleDeleteItem = async (id: string) => {
     setPlanItems((prev) => prev.filter((it) => it.id !== id));
+    if (firebaseUser && firebaseUser.emailVerified && clientId) {
+      await deleteActionPlanCloud(clientId, id);
+    }
   };
 
   const handleUpdateProgress = (id: string, newProgress: number) => {
     setPlanItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, progress: Math.min(100, Math.max(0, newProgress)) } : it))
     );
+  };
+
+  const handleCommitProgressCloud = async (id: string) => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !clientId) return;
+    const item = planItems.find((it) => it.id === id);
+    if (item) {
+      await saveActionPlanCloud(clientId, item, false);
+    }
   };
 
   const handleGenerateAIPlan = async () => {
@@ -443,6 +474,9 @@ export const Mode4ActionPlanGantt: React.FC<Mode4ActionPlanGanttProps> = ({
                           step="5"
                           value={it.progress}
                           onChange={(e) => handleUpdateProgress(it.id, parseInt(e.target.value))}
+                          onMouseUp={() => void handleCommitProgressCloud(it.id)}
+                          onTouchEnd={() => void handleCommitProgressCloud(it.id)}
+                          onBlur={() => void handleCommitProgressCloud(it.id)}
                           className="w-14 h-1.5 accent-blue-600 cursor-pointer"
                         />
                         <span className="font-mono font-bold text-slate-800 text-xs w-8 text-right tabular-nums">

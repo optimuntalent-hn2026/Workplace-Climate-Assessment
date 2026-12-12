@@ -1,0 +1,504 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // GLOBAL PRIMITIVES & ZERO-TRUST HELPERS
+    // =========================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'optimuntalent@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 254 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidDateString(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // =========================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'clientId', 'avatarUrl', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role is string && data.role in ['master_admin', 'client'] &&
+        (!('clientId' in data) || (data.clientId is string && isValidId(data.clientId))) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == userId &&
+        isValidEmail(data.email) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'createdAt']) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == adminId &&
+        isValidEmail(data.email) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidClient(data, clientId) {
+      return data.keys().hasAll([
+          'id', 'companyName', 'contactName', 'email', 'accessDuration',
+          'startDate', 'expirationDate', 'status', 'maxEmployees', 'plan',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'companyName', 'contactName', 'email', 'ownerUid',
+          'accessDuration', 'startDate', 'expirationDate', 'status',
+          'maxEmployees', 'plan', 'notes', 'deactivationReason',
+          'avatarUrl', 'disabledItemIds', 'customItems', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == clientId && isValidId(data.id) &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 200 &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120 &&
+        isValidEmail(data.email) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128)) &&
+        data.accessDuration is string && data.accessDuration in ['6_months', '12_months'] &&
+        isValidDateString(data.startDate) &&
+        isValidDateString(data.expirationDate) &&
+        data.status is string && data.status in ['active', 'suspended', 'expired'] &&
+        data.maxEmployees is int && data.maxEmployees >= 1 && data.maxEmployees <= 100000 &&
+        data.plan is string && data.plan in ['Clima Básico', 'Clima Integral 360', 'Empresarial'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('deactivationReason' in data) || (data.deactivationReason is string && data.deactivationReason.size() <= 500)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000)) &&
+        (!('disabledItemIds' in data) || (
+          data.disabledItemIds is list &&
+          data.disabledItemIds.size() <= 100 &&
+          (data.disabledItemIds.size() == 0 || data.disabledItemIds[0] is int)
+        )) &&
+        (!('customItems' in data) || (
+          data.customItems is list &&
+          data.customItems.size() <= 50 &&
+          (data.customItems.size() == 0 || data.customItems[0] is map)
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvitation(data, clientId, invitationId) {
+      return data.keys().hasAll([
+          'id', 'clientId', 'companyName', 'employeeEmail',
+          'token', 'status', 'sentAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'clientId', 'companyName', 'employeeEmail', 'employeeName',
+          'department', 'token', 'status', 'sentAt', 'completedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == invitationId && isValidId(data.id) &&
+        data.clientId is string && data.clientId == clientId && isValidId(data.clientId) &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 200 &&
+        isValidEmail(data.employeeEmail) &&
+        (!('employeeName' in data) || (data.employeeName is string && data.employeeName.size() <= 120)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
+        data.token is string && data.token.size() >= 6 && data.token.size() <= 64 && data.token.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.status is string && data.status in ['pending', 'completed'] &&
+        data.sentAt is string && data.sentAt.size() >= 1 && data.sentAt.size() <= 64 &&
+        (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidResponse(data, clientId, responseId) {
+      return data.keys().hasAll([
+          'id', 'clientId', 'department', 'seniority',
+          'roleCategory', 'answers', 'submittedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'clientId', 'invitationId', 'department', 'seniority',
+          'gender', 'roleCategory', 'answers', 'submittedAt', 'createdAt'
+        ]) &&
+        data.id is string && data.id == responseId && isValidId(data.id) &&
+        data.clientId is string && data.clientId == clientId && isValidId(data.clientId) &&
+        (!('invitationId' in data) || (data.invitationId is string && isValidId(data.invitationId))) &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.seniority is string && data.seniority in ['<1 año', '1-3 años', '3-5 años', '>5 años'] &&
+        (!('gender' in data) || (data.gender is string && data.gender in ['F', 'M', 'Prefiero no decir'])) &&
+        data.roleCategory is string && data.roleCategory in ['Operativo', 'Administrativo', 'Jefatura / Mando Medio', 'Gerencial'] &&
+        data.answers is map && data.answers.size() >= 1 && data.answers.size() <= 150 &&
+        isValidDateString(data.submittedAt) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActionPlan(data, clientId, planId) {
+      return data.keys().hasAll([
+          'id', 'clientId', 'dimension', 'priority', 'activity', 'objective',
+          'responsible', 'startDate', 'endDate', 'progress', 'phase',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'clientId', 'dimension', 'itemId', 'priority', 'activity', 'objective',
+          'responsible', 'startDate', 'endDate', 'progress', 'phase',
+          'kpi', 'resources', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == planId && isValidId(data.id) &&
+        data.clientId is string && data.clientId == clientId && isValidId(data.clientId) &&
+        data.dimension is string && data.dimension.size() >= 1 && data.dimension.size() <= 120 &&
+        (!('itemId' in data) || (data.itemId is int && data.itemId >= 1 && data.itemId <= 200)) &&
+        data.priority is string && data.priority in ['Alta', 'Media', 'Baja'] &&
+        data.activity is string && data.activity.size() >= 1 && data.activity.size() <= 300 &&
+        data.objective is string && data.objective.size() <= 500 &&
+        data.responsible is string && data.responsible.size() >= 1 && data.responsible.size() <= 160 &&
+        isValidDateString(data.startDate) &&
+        isValidDateString(data.endDate) &&
+        data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+        data.phase is string && data.phase in [
+          'Inicio / Preparación',
+          'Ejecución de Iniciativas',
+          'Monitoreo de Avance',
+          'Re-evaluación y Cierre'
+        ] &&
+        (!('kpi' in data) || (data.kpi is string && data.kpi.size() <= 300)) &&
+        (!('resources' in data) || (data.resources is string && data.resources.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // RELATIONAL MASTER GATE HELPERS
+    // =========================================================
+
+    function isClientDocOwner(clientData) {
+      return isVerifiedUser() && (
+        ('ownerUid' in clientData && clientData.ownerUid == request.auth.uid) ||
+        clientData.email == request.auth.token.email
+      );
+    }
+
+    function isParentClientOwner(clientId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/clients/$(clientId)) &&
+        isClientDocOwner(get(/databases/$(database)/documents/clients/$(clientId)).data);
+    }
+
+    function isActiveParentClientOwner(clientId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/clients/$(clientId)) &&
+        get(/databases/$(database)/documents/clients/$(clientId)).data.status == 'active' &&
+        isClientDocOwner(get(/databases/$(database)/documents/clients/$(clientId)).data);
+    }
+
+    // =========================================================
+    // COLLECTION RULES
+    // =========================================================
+
+    // 1. Users (Non-PII metadata) + Split Private PII Subcollection
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(userId) && incoming().role == 'client'));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'clientId', 'avatarUrl', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Strictly isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && docId == 'info' && isAdmin();
+      }
+    }
+
+    // 2. Trusted Admins Registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming(), adminId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming(), adminId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name']);
+
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // 3. Corporate Client Workspaces & Subcollections
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && (isAdmin() || isClientDocOwner(existing()));
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        resource.data.ownerUid == request.auth.uid ||
+        resource.data.email == request.auth.token.email
+      );
+
+      allow create: if isAdmin() &&
+        isValidId(clientId) &&
+        isValidClient(incoming(), clientId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(clientId) &&
+        isValidClient(incoming(), clientId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isClientDocOwner(existing()) &&
+            existing().status == 'active' &&
+            incoming().status == existing().status &&
+            incoming().companyName == existing().companyName &&
+            incoming().accessDuration == existing().accessDuration &&
+            incoming().startDate == existing().startDate &&
+            incoming().expirationDate == existing().expirationDate &&
+            incoming().maxEmployees == existing().maxEmployees &&
+            incoming().plan == existing().plan &&
+            (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+            (!('ownerUid' in incoming()) || incoming().ownerUid == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['contactName', 'email', 'avatarUrl', 'ownerUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(clientId) && isAdmin();
+
+      // 3a. Single-Use Survey Invitations
+      match /invitations/{invitationId} {
+        allow get: if isValidId(clientId) && isValidId(invitationId) && (
+          isAdmin() ||
+          isParentClientOwner(clientId) ||
+          (isVerifiedUser() && existing().employeeEmail == request.auth.token.email)
+        );
+
+        allow list: if isVerifiedUser() && (
+          isAdmin() ||
+          isParentClientOwner(clientId) ||
+          resource.data.employeeEmail == request.auth.token.email
+        );
+
+        allow create: if isVerifiedUser() &&
+          isValidId(clientId) &&
+          isValidId(invitationId) &&
+          isValidInvitation(incoming(), clientId, invitationId) &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            isActiveParentClientOwner(clientId)
+          );
+
+        allow update: if isVerifiedUser() &&
+          isValidId(clientId) &&
+          isValidId(invitationId) &&
+          isValidInvitation(incoming(), clientId, invitationId) &&
+          incoming().id == existing().id &&
+          incoming().clientId == existing().clientId &&
+          incoming().token == existing().token &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              existing().status != 'completed' &&
+              (
+                // Action: Client resends reminder while pending
+                (
+                  isActiveParentClientOwner(clientId) &&
+                  incoming().status == 'pending' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['sentAt', 'updatedAt'])
+                ) ||
+                // Action: Collaborator completes their assigned invitation once
+                (
+                  existing().employeeEmail == request.auth.token.email &&
+                  exists(/databases/$(database)/documents/clients/$(clientId)) &&
+                  get(/databases/$(database)/documents/clients/$(clientId)).data.status == 'active' &&
+                  incoming().status == 'completed' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+                )
+              )
+            )
+          );
+
+        allow delete: if isValidId(clientId) && isValidId(invitationId) && (
+          isAdmin() ||
+          isActiveParentClientOwner(clientId)
+        );
+      }
+
+      // 3b. Confidential Employee Survey Responses
+      match /responses/{responseId} {
+        allow get: if isValidId(clientId) && isValidId(responseId) && (
+          isAdmin() ||
+          isParentClientOwner(clientId)
+        );
+
+        allow list: if isVerifiedUser() && (
+          isAdmin() ||
+          isParentClientOwner(clientId)
+        );
+
+        allow create: if isVerifiedUser() &&
+          isValidId(clientId) &&
+          isValidId(responseId) &&
+          isValidResponse(incoming(), clientId, responseId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/clients/$(clientId)) &&
+          (
+            isAdmin() ||
+            isActiveParentClientOwner(clientId) ||
+            (
+              get(/databases/$(database)/documents/clients/$(clientId)).data.status == 'active' &&
+              'invitationId' in incoming() &&
+              exists(/databases/$(database)/documents/clients/$(clientId)/invitations/$(incoming().invitationId)) &&
+              get(/databases/$(database)/documents/clients/$(clientId)/invitations/$(incoming().invitationId)).data.employeeEmail == request.auth.token.email &&
+              get(/databases/$(database)/documents/clients/$(clientId)/invitations/$(incoming().invitationId)).data.status == 'pending' &&
+              getAfter(/databases/$(database)/documents/clients/$(clientId)/invitations/$(incoming().invitationId)).data.status == 'completed'
+            )
+          );
+
+        allow update: if isAdmin() &&
+          isValidId(clientId) &&
+          isValidId(responseId) &&
+          isValidResponse(incoming(), clientId, responseId) &&
+          incoming().id == existing().id &&
+          incoming().clientId == existing().clientId &&
+          incoming().createdAt == existing().createdAt;
+
+        allow delete: if isValidId(clientId) && isValidId(responseId) && isAdmin();
+      }
+
+      // 3c. Organizational Action Plans & Gantt Items
+      match /actionPlans/{planId} {
+        allow get: if isValidId(clientId) && isValidId(planId) && (
+          isAdmin() ||
+          isParentClientOwner(clientId)
+        );
+
+        allow list: if isVerifiedUser() && (
+          isAdmin() ||
+          isParentClientOwner(clientId)
+        );
+
+        allow create: if isVerifiedUser() &&
+          isValidId(clientId) &&
+          isValidId(planId) &&
+          isValidActionPlan(incoming(), clientId, planId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            isActiveParentClientOwner(clientId)
+          );
+
+        allow update: if isVerifiedUser() &&
+          isValidId(clientId) &&
+          isValidId(planId) &&
+          isValidActionPlan(incoming(), clientId, planId) &&
+          incoming().id == existing().id &&
+          incoming().clientId == existing().clientId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              isActiveParentClientOwner(clientId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'dimension', 'itemId', 'priority', 'activity', 'objective',
+                'responsible', 'startDate', 'endDate', 'progress', 'phase',
+                'kpi', 'resources', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(clientId) && isValidId(planId) && (
+          isAdmin() ||
+          isActiveParentClientOwner(clientId)
+        );
+      }
+    }
+  }
+}

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ITEMS_OFICIALES, DIMENSIONES_OFICIALES } from '../data/instrumentoOficial';
 import { SurveyItem } from '../types/climate';
 import { exportItemsToCSV } from '../utils/climateAnalytics';
 import { getStoredClients, updateClientInstrument, resetClientInstrumentToDefault } from '../utils/authStore';
-import { Search, Download, FileSpreadsheet, PlusCircle, CheckCircle2, AlertTriangle, Layers, Lock, ShieldCheck, ToggleLeft, ToggleRight, RotateCcw, Building2, Eye } from 'lucide-react';
+import { Search, Download, FileSpreadsheet, PlusCircle, CheckCircle2, AlertTriangle, Layers, Lock, RotateCcw, Building2 } from 'lucide-react';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface Mode1ConfiguratorProps {
   isMasterAdmin?: boolean;
@@ -14,12 +15,22 @@ export const Mode1Configurator: React.FC<Mode1ConfiguratorProps> = ({
   isMasterAdmin = false,
   initialClientId,
 }) => {
-  const clients = getStoredClients();
+  const { isMasterAdmin: firebaseIsAdmin, cloudClients, cloudLoaded, updateClientInstrumentCloud } = useFirebase();
+  const localClients = getStoredClients();
+  const clients = cloudLoaded && cloudClients.length > 0 ? cloudClients : localClients;
   const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId || (clients[0]?.id || ''));
   const [selectedDimension, setSelectedDimension] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedNotice, setCopiedNotice] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialClientId) {
+      setSelectedClientId(initialClientId);
+    } else if (!selectedClientId && clients[0]?.id) {
+      setSelectedClientId(clients[0].id);
+    }
+  }, [initialClientId, clients, selectedClientId]);
 
   // New item modal state (Master Admin only)
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -45,33 +56,39 @@ export const Mode1Configurator: React.FC<Mode1ConfiguratorProps> = ({
     return matchesDim && matchesSearch;
   });
 
-  const handleToggleItemForClient = (itemId: number) => {
+  const handleToggleItemForClient = async (itemId: number) => {
     if (!isMasterAdmin || !currentClient) return;
 
     let updatedDisabled = [...disabledItemIds];
     if (updatedDisabled.includes(itemId)) {
-      // Re-enable
       updatedDisabled = updatedDisabled.filter((id) => id !== itemId);
     } else {
-      // Disable / Quitar ítem para este cliente
       updatedDisabled.push(itemId);
     }
 
-    updateClientInstrument(currentClient.id, updatedDisabled, clientCustomItems);
+    if (firebaseIsAdmin) {
+      await updateClientInstrumentCloud(currentClient.id, updatedDisabled, clientCustomItems);
+    } else {
+      updateClientInstrument(currentClient.id, updatedDisabled, clientCustomItems);
+    }
     setSaveFeedback('Configuración del cliente actualizada.');
     setTimeout(() => setSaveFeedback(null), 2000);
   };
 
-  const handleResetToStandard = () => {
+  const handleResetToStandard = async () => {
     if (!isMasterAdmin || !currentClient) return;
     if (window.confirm(`¿Restablecer el cuestionario de ${currentClient.companyName} al Instrumento Estándar Original de 49 reactivos?`)) {
-      resetClientInstrumentToDefault(currentClient.id);
+      if (firebaseIsAdmin) {
+        await updateClientInstrumentCloud(currentClient.id, [], []);
+      } else {
+        resetClientInstrumentToDefault(currentClient.id);
+      }
       setSaveFeedback('Se restableció el instrumento estándar original de 49 reactivos.');
       setTimeout(() => setSaveFeedback(null), 2500);
     }
   };
 
-  const handleAddItem = (e: React.FormEvent) => {
+  const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isMasterAdmin || !newItemText.trim() || !currentClient) return;
 
@@ -86,7 +103,11 @@ export const Mode1Configurator: React.FC<Mode1ConfiguratorProps> = ({
     };
 
     const updatedCustom = [...clientCustomItems, itemToAdd];
-    updateClientInstrument(currentClient.id, disabledItemIds, updatedCustom);
+    if (firebaseIsAdmin) {
+      await updateClientInstrumentCloud(currentClient.id, disabledItemIds, updatedCustom);
+    } else {
+      updateClientInstrument(currentClient.id, disabledItemIds, updatedCustom);
+    }
 
     setNewItemText('');
     setShowAddModal(false);

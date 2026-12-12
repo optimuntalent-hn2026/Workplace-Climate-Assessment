@@ -11,6 +11,7 @@ export interface ClientAccount {
   companyName: string;
   contactName: string;
   email: string;
+  ownerUid?: string;
   password: string;
   accessDuration: AccessDuration;
   startDate: string; // YYYY-MM-DD

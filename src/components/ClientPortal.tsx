@@ -1,23 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AuthSession, ClientAccount } from '../types/auth';
 import { getStoredClients, getDaysRemaining } from '../utils/authStore';
 import { EmployeeResponse } from '../types/climate';
 import {
-  ShieldCheck,
   ShieldAlert,
   Clock,
   Building2,
   LogOut,
   Sparkles,
   Download,
-  Calendar,
   CheckCircle2,
-  User,
   Camera,
-  KeyRound,
   Mail,
   Edit3,
   FileSpreadsheet,
+  Cloud,
 } from 'lucide-react';
 import { generateExcelClimateReport } from '../utils/excelExport';
 import { Mode1Configurator } from './Mode1Configurator';
@@ -30,6 +27,7 @@ import { exportItemsToCSV, exportActionPlanToCSV } from '../utils/climateAnalyti
 import { ITEMS_OFICIALES, PLANES_ACCION_INICIALES } from '../data/instrumentoOficial';
 import { OptimumTalentLogo } from './OptimumTalentLogo';
 import { ClientSurveySender } from './ClientSurveySender';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface ClientPortalProps {
   session: AuthSession;
@@ -46,18 +44,50 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
   onRegenerateData,
   onNavigateToAdmin,
 }) => {
+  const { authReady, firebaseUser, cloudClients, cloudLoaded, signInWithGoogle, fetchResponsesCloud } = useFirebase();
   const [currentTab, setCurrentTab] = useState<'config' | 'analytics' | 'reports' | 'plan' | 'campaign'>('analytics');
   const [isConsultantOpen, setIsConsultantOpen] = useState<boolean>(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
   const [dimensionFilterForPlan, setDimensionFilterForPlan] = useState<string | undefined>(undefined);
+  const [cloudResponses, setCloudResponses] = useState<EmployeeResponse[]>([]);
 
-  // Fetch up-to-date client record with local state sync
+  // Fetch up-to-date client record with local & cloud sync
   const [currentClient, setCurrentClient] = useState<ClientAccount | undefined>(() => {
     const clients = getStoredClients();
     return clients.find(
       (c) => c.id === session.user.clientId || c.email.toLowerCase() === session.user.email.toLowerCase()
     );
   });
+
+  useEffect(() => {
+    if (cloudLoaded && cloudClients.length > 0) {
+      const matched = cloudClients.find(
+        (c) =>
+          c.id === session.user.clientId ||
+          c.email.toLowerCase() === session.user.email.toLowerCase()
+      );
+      if (matched) {
+        setCurrentClient(matched);
+      }
+    }
+  }, [cloudLoaded, cloudClients, session.user.clientId, session.user.email]);
+
+  const activeClientId = currentClient?.id || session.user.clientId;
+
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !activeClientId) return;
+    let cancelled = false;
+    fetchResponsesCloud(activeClientId)
+      .then((res) => {
+        if (!cancelled) setCloudResponses(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, activeClientId, fetchResponsesCloud]);
+
+  const effectiveResponses = cloudResponses.length > 0 ? [...cloudResponses, ...responses] : responses;
 
   const isSuspended = currentClient?.status === 'suspended';
   const isExpired = currentClient?.status === 'expired' || (currentClient ? getDaysRemaining(currentClient.expirationDate) < 0 : false);
@@ -67,7 +97,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
     const xml = generateExcelClimateReport({
       companyName: currentClient?.companyName || session.user.companyName || 'Empresa',
       department: 'Consolidado General',
-      responses,
+      responses: effectiveResponses,
     });
 
     const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
@@ -215,6 +245,18 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>Informe Excel</span>
               </button>
+
+              {!firebaseUser && (
+                <button
+                  type="button"
+                  onClick={() => signInWithGoogle()}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  title="Conectar cuenta Google para sincronización con Cloud Firestore"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Conectar Cloud</span>
+                </button>
+              )}
 
               <button
                 onClick={handleExportAll}
@@ -390,7 +432,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
 
         {currentTab === 'analytics' && (
           <Mode2Analytics
-            responses={responses}
+            responses={effectiveResponses}
             onRegenerateData={onRegenerateData}
             onNavigateToPlan={(dim) => {
               setDimensionFilterForPlan(dim);
@@ -400,12 +442,13 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
           />
         )}
 
-        {currentTab === 'reports' && <Mode3ExecutiveReports responses={responses} />}
+        {currentTab === 'reports' && <Mode3ExecutiveReports responses={effectiveResponses} />}
 
         {currentTab === 'plan' && (
           <Mode4ActionPlanGantt
-            responses={responses}
+            responses={effectiveResponses}
             initialDimensionFilter={dimensionFilterForPlan}
+            clientId={activeClientId}
           />
         )}
 
@@ -435,7 +478,7 @@ export const ClientPortal: React.FC<ClientPortalProps> = ({
       <AIConsultantModal
         isOpen={isConsultantOpen}
         onClose={() => setIsConsultantOpen(false)}
-        responses={responses}
+        responses={effectiveResponses}
       />
 
       {/* Client Profile & Password Modal */}

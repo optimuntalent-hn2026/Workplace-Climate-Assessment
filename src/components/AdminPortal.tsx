@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ClientAccount, AccessDuration } from '../types/auth';
 import { getStoredClients, registerNewClient, updateClientStatus, renewClientAccess, deleteClientAccount, getDaysRemaining, MASTER_ADMIN_CREDENTIALS } from '../utils/authStore';
-import { ShieldCheck, Plus, UserX, UserCheck, RefreshCw, Key, Copy, Check, ExternalLink, Search, Filter, AlertTriangle, Eye, EyeOff, LogOut, Clock, Building2, Users, FileSpreadsheet } from 'lucide-react';
+import { ShieldCheck, Plus, UserX, UserCheck, RefreshCw, Key, Copy, Check, ExternalLink, Search, Filter, AlertTriangle, Eye, EyeOff, LogOut, Clock, Building2, Users, FileSpreadsheet, Cloud, Loader2 } from 'lucide-react';
 import { Mode1Configurator } from './Mode1Configurator';
 import { Mode2Analytics } from './Mode2Analytics';
 import { Mode3ExecutiveReports } from './Mode3ExecutiveReports';
 import { Mode4ActionPlanGantt } from './Mode4ActionPlanGantt';
 import { EmployeeResponse } from '../types/climate';
 import { OptimumTalentLogo } from './OptimumTalentLogo';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface AdminPortalProps {
   onLogout: () => void;
@@ -22,7 +23,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   responses,
   onRegenerateData,
 }) => {
+  const {
+    firebaseUser,
+    isMasterAdmin,
+    cloudClients,
+    cloudLoaded,
+    signInWithGoogle,
+    seedInitialDemoToCloud,
+    createClientCloud,
+    updateClientStatusCloud,
+    renewClientAccessCloud,
+    deleteClientCloud,
+  } = useFirebase();
+
   const [clients, setClients] = useState<ClientAccount[]>(() => getStoredClients());
+  const [isSeedingCloud, setIsSeedingCloud] = useState<boolean>(false);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'clients' | 'audit_mode1' | 'audit_mode2' | 'audit_mode3' | 'audit_mode4'>('clients');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -52,6 +68,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [clientToRenew, setClientToRenew] = useState<ClientAccount | null>(null);
   const [renewDuration, setRenewDuration] = useState<AccessDuration>('12_months');
 
+  // Keep clients in sync with Firestore when Master Admin is authenticated with Firebase
+  useEffect(() => {
+    if (isMasterAdmin && cloudLoaded) {
+      setClients(cloudClients);
+    }
+  }, [isMasterAdmin, cloudLoaded, cloudClients]);
+
   const filteredClients = clients.filter((c) => {
     const matchesSearch =
       c.companyName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -74,22 +97,48 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setFormPassword(pwd);
   };
 
-  const handleAltaSubmit = (e: React.FormEvent) => {
+  const handleSeedCloud = async () => {
+    setIsSeedingCloud(true);
+    setCloudNotice(null);
+    try {
+      const res = await seedInitialDemoToCloud();
+      setCloudNotice(`Se inicializaron ${res.seeded} documentos iniciales en Cloud Firestore.`);
+      setTimeout(() => setCloudNotice(null), 4000);
+    } catch (err: any) {
+      setCloudNotice(err?.message || 'Error al inicializar Firestore.');
+    } finally {
+      setIsSeedingCloud(false);
+    }
+  };
+
+  const handleAltaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formCompany.trim() || !formContact.trim() || !formEmail.trim()) return;
 
-    registerNewClient({
-      companyName: formCompany.trim(),
-      contactName: formContact.trim(),
-      email: formEmail.trim(),
-      password: formPassword.trim() || undefined,
-      accessDuration: formDuration,
-      maxEmployees: formMaxEmployees,
-      plan: formPlan,
-      notes: formNotes.trim(),
-    });
+    if (isMasterAdmin) {
+      await createClientCloud({
+        companyName: formCompany.trim(),
+        contactName: formContact.trim(),
+        email: formEmail.trim(),
+        accessDuration: formDuration,
+        maxEmployees: formMaxEmployees,
+        plan: formPlan,
+        notes: formNotes.trim(),
+      });
+    } else {
+      registerNewClient({
+        companyName: formCompany.trim(),
+        contactName: formContact.trim(),
+        email: formEmail.trim(),
+        password: formPassword.trim() || undefined,
+        accessDuration: formDuration,
+        maxEmployees: formMaxEmployees,
+        plan: formPlan,
+        notes: formNotes.trim(),
+      });
+      setClients(getStoredClients());
+    }
 
-    setClients(getStoredClients());
     setShowAltaModal(false);
     // Reset form
     setFormCompany('');
@@ -100,40 +149,53 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setFormNotes('');
   };
 
-  const handleConfirmBaja = (e: React.FormEvent) => {
+  const handleConfirmBaja = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientToDeactivate) return;
 
-    const updated = updateClientStatus(
-      clientToDeactivate.id,
-      'suspended',
-      bajaReason.trim() || 'Dado de baja por el Administrador Maestro.'
-    );
-    setClients(updated);
+    const reason = bajaReason.trim() || 'Dado de baja por el Administrador Maestro.';
+    if (isMasterAdmin) {
+      await updateClientStatusCloud(clientToDeactivate.id, 'suspended', reason);
+    } else {
+      const updated = updateClientStatus(clientToDeactivate.id, 'suspended', reason);
+      setClients(updated);
+    }
     setShowBajaModal(false);
     setClientToDeactivate(null);
     setBajaReason('');
   };
 
-  const handleReactivate = (clientId: string) => {
-    const updated = updateClientStatus(clientId, 'active');
-    setClients(updated);
+  const handleReactivate = async (clientId: string) => {
+    if (isMasterAdmin) {
+      await updateClientStatusCloud(clientId, 'active');
+    } else {
+      const updated = updateClientStatus(clientId, 'active');
+      setClients(updated);
+    }
   };
 
-  const handleConfirmRenew = (e: React.FormEvent) => {
+  const handleConfirmRenew = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientToRenew) return;
 
-    const updated = renewClientAccess(clientToRenew.id, renewDuration);
-    setClients(updated);
+    if (isMasterAdmin) {
+      await renewClientAccessCloud(clientToRenew.id, renewDuration);
+    } else {
+      const updated = renewClientAccess(clientToRenew.id, renewDuration);
+      setClients(updated);
+    }
     setShowRenewModal(false);
     setClientToRenew(null);
   };
 
-  const handleDelete = (clientId: string) => {
+  const handleDelete = async (clientId: string) => {
     if (window.confirm('¿Seguro que deseas eliminar permanentemente este cliente y sus registros?')) {
-      const updated = deleteClientAccount(clientId);
-      setClients(updated);
+      if (isMasterAdmin) {
+        await deleteClientCloud(clientId);
+      } else {
+        const updated = deleteClientAccount(clientId);
+        setClients(updated);
+      }
     }
   };
 
@@ -193,6 +255,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
             {/* Zone 3: Actions */}
             <div className="flex items-center gap-3 shrink-0">
+              {!firebaseUser && (
+                <button
+                  onClick={() => signInWithGoogle()}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-900 bg-white hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                  title="Conectar cuenta Google optimuntalent@gmail.com para sincronización en Firestore"
+                >
+                  <Cloud className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Conectar Firebase</span>
+                </button>
+              )}
               <button
                 onClick={handleCopyClientUrl}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors cursor-pointer"
@@ -222,6 +294,30 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        {cloudNotice && (
+          <div className="p-3.5 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900 font-semibold flex items-center gap-2">
+            <Cloud className="w-4 h-4 text-teal-600 shrink-0" />
+            <span>{cloudNotice}</span>
+          </div>
+        )}
+
+        {isMasterAdmin && cloudLoaded && clients.length === 0 && activeTab === 'clients' && (
+          <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-blue-900">
+            <div>
+              <strong className="block text-sm">Base de datos Cloud Firestore vacía</strong>
+              <span>Aún no hay clientes guardados en Firestore. Puedes inicializar las empresas de demostración o dar de alta una nueva.</span>
+            </div>
+            <button
+              onClick={handleSeedCloud}
+              disabled={isSeedingCloud}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow-xs cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {isSeedingCloud ? <Loader2 className="w-4 h-4 animate-spin" /> : <Cloud className="w-4 h-4" />}
+              <span>{isSeedingCloud ? 'Inicializando...' : 'Inicializar Datos Demo en Firestore'}</span>
+            </button>
+          </div>
+        )}
+
         {activeTab === 'clients' ? (
           <>
             {/* Header Strip & KPIs */}

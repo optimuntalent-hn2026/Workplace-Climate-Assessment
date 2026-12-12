@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { AuthSession } from './types/auth';
-import { getCurrentSession, setAuthSession, getStoredClients } from './utils/authStore';
+import { getCurrentSession, setAuthSession, getStoredClients, MASTER_ADMIN_CREDENTIALS } from './utils/authStore';
 import { AdminPortal } from './components/AdminPortal';
 import { ClientPortal } from './components/ClientPortal';
 import { PortalAuth } from './components/PortalAuth';
 import { EmployeeSurveyView } from './components/EmployeeSurveyView';
 import { EmployeeResponse } from './types/climate';
 import { generarMuestraCorporativa } from './data/instrumentoOficial';
+import { useFirebase } from './contexts/FirebaseContext';
 
 export type PortalType = 'admin' | 'client' | 'survey';
 
@@ -30,6 +31,7 @@ function getUrlToken(): string {
 }
 
 export default function App() {
+  const { authReady, firebaseUser, isMasterAdmin, cloudClients, cloudLoaded, signOutFirebase } = useFirebase();
   const [currentPortal, setCurrentPortal] = useState<PortalType>(() => detectPortalFromUrl());
   const [session, setSession] = useState<AuthSession | null>(() => getCurrentSession());
   const [responses, setResponses] = useState<EmployeeResponse[]>(() => generarMuestraCorporativa());
@@ -50,6 +52,49 @@ export default function App() {
       window.removeEventListener('hashchange', handleUrlChange);
     };
   }, []);
+
+  // Automatically hydrate portal session when Firebase Auth resolves
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !firebaseUser.email) return;
+    const emailLower = firebaseUser.email.toLowerCase();
+
+    if (currentPortal === 'admin' && isMasterAdmin && session?.user.role !== 'master_admin') {
+      const adminSession: AuthSession = {
+        user: {
+          id: firebaseUser.uid,
+          name: firebaseUser.displayName || MASTER_ADMIN_CREDENTIALS.name,
+          email: firebaseUser.email,
+          role: 'master_admin',
+          avatarUrl: firebaseUser.photoURL || undefined,
+        },
+        token: `firebase-admin-${firebaseUser.uid}`,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      };
+      setSession(adminSession);
+      setAuthSession(adminSession);
+    } else if (currentPortal === 'client' && cloudLoaded && session === null) {
+      const matched =
+        cloudClients.find((c) => c.email.toLowerCase() === emailLower || c.ownerUid === firebaseUser.uid) ||
+        (isMasterAdmin ? cloudClients[0] : undefined);
+      if (matched) {
+        const clientSession: AuthSession = {
+          user: {
+            id: firebaseUser.uid,
+            name: matched.contactName,
+            email: matched.email,
+            role: 'client',
+            companyName: matched.companyName,
+            clientId: matched.id,
+            avatarUrl: matched.avatarUrl || firebaseUser.photoURL || undefined,
+          },
+          token: `firebase-client-${firebaseUser.uid}`,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        };
+        setSession(clientSession);
+        setAuthSession(clientSession);
+      }
+    }
+  }, [authReady, firebaseUser, isMasterAdmin, currentPortal, cloudLoaded, cloudClients, session]);
 
   // Update browser URL when portal changes
   const switchPortal = (newPortal: PortalType, specificClientId?: string, token?: string) => {
@@ -74,7 +119,7 @@ export default function App() {
     }
 
     if (newPortal === 'client' && specificClientId) {
-      const clients = getStoredClients();
+      const clients = cloudClients.length > 0 ? cloudClients : getStoredClients();
       const targetClient = clients.find((c) => c.id === specificClientId);
       if (targetClient) {
         const clientSession: AuthSession = {
@@ -101,9 +146,16 @@ export default function App() {
     setAuthSession(newSession);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setSession(null);
     setAuthSession(null);
+    if (firebaseUser) {
+      try {
+        await signOutFirebase();
+      } catch (e) {
+        console.error('Error signing out of Firebase:', e);
+      }
+    }
   };
 
   const handleRegenerateData = () => {

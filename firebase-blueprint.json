@@ -1,0 +1,527 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/non-PII user role and workspace linkage profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name for UI headers",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "User role (never self-escalated to master_admin)",
+          "enum": ["master_admin", "client"]
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Associated client workspace ID if applicable",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Compact avatar URL or SVG data URI",
+          "maxLength": 150000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document under users/{userId}/private/info.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted Master Admin registry entry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Admin Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified admin email",
+          "maxLength": 254
+        },
+        "name": {
+          "type": "string",
+          "description": "Admin display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["uid", "email", "name", "createdAt"]
+    },
+    "ClientAccount": {
+      "title": "ClientAccount",
+      "description": "Corporate client license, profile, and customized survey configuration (no plaintext passwords stored).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Client document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company legal or commercial name",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "contactName": {
+          "type": "string",
+          "description": "Primary client contact person",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Corporate contact email used for access matching",
+          "maxLength": 254
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Linked Firebase Auth UID of client owner",
+          "maxLength": 128
+        },
+        "accessDuration": {
+          "type": "string",
+          "description": "Contract duration",
+          "enum": ["6_months", "12_months"]
+        },
+        "startDate": {
+          "type": "string",
+          "description": "License start date YYYY-MM-DD",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "expirationDate": {
+          "type": "string",
+          "description": "License expiration date YYYY-MM-DD",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "description": "License status",
+          "enum": ["active", "suspended", "expired"]
+        },
+        "maxEmployees": {
+          "type": "number",
+          "description": "Maximum allowed employees"
+        },
+        "plan": {
+          "type": "string",
+          "description": "Subscription tier",
+          "enum": ["Clima Básico", "Clima Integral 360", "Empresarial"]
+        },
+        "notes": {
+          "type": "string",
+          "description": "Administrative notes",
+          "maxLength": 1000
+        },
+        "deactivationReason": {
+          "type": "string",
+          "description": "Reason when suspended",
+          "maxLength": 500
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Bounded avatar URL or SVG/image URI",
+          "maxLength": 150000
+        },
+        "disabledItemIds": {
+          "type": "array",
+          "description": "Bounded list of excluded base item IDs"
+        },
+        "customItems": {
+          "type": "array",
+          "description": "Bounded list of custom survey items added by Master Admin"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "companyName",
+        "contactName",
+        "email",
+        "accessDuration",
+        "startDate",
+        "expirationDate",
+        "status",
+        "maxEmployees",
+        "plan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurveyInvitation": {
+      "title": "SurveyInvitation",
+      "description": "Single-use survey invitation token issued for a collaborator under a client.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Invitation ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Parent client ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Company display name",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "employeeEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Collaborator email address",
+          "maxLength": 254
+        },
+        "employeeName": {
+          "type": "string",
+          "description": "Collaborator name",
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "description": "Department name",
+          "maxLength": 120
+        },
+        "token": {
+          "type": "string",
+          "description": "Unique single-use token",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Completion status (locked once completed)",
+          "enum": ["pending", "completed"]
+        },
+        "sentAt": {
+          "type": "string",
+          "description": "Display timestamp when sent/reminded",
+          "maxLength": 64
+        },
+        "completedAt": {
+          "type": "string",
+          "description": "Display timestamp when completed",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "companyName",
+        "employeeEmail",
+        "token",
+        "status",
+        "sentAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EmployeeResponse": {
+      "title": "EmployeeResponse",
+      "description": "Confidential workplace climate survey response under a client.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Response document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Parent client ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invitationId": {
+          "type": "string",
+          "description": "Invitation ID atomically redeemed when submitted",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "department": {
+          "type": "string",
+          "description": "Department or process",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "seniority": {
+          "type": "string",
+          "description": "Tenure band",
+          "enum": ["<1 año", "1-3 años", "3-5 años", ">5 años"]
+        },
+        "gender": {
+          "type": "string",
+          "description": "Optional gender segment",
+          "enum": ["F", "M", "Prefiero no decir"]
+        },
+        "roleCategory": {
+          "type": "string",
+          "description": "Role level",
+          "enum": ["Operativo", "Administrativo", "Jefatura / Mando Medio", "Gerencial"]
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of survey item ID to Likert score (1-5)"
+        },
+        "submittedAt": {
+          "type": "string",
+          "description": "Submission date YYYY-MM-DD",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "department",
+        "seniority",
+        "roleCategory",
+        "answers",
+        "submittedAt",
+        "createdAt"
+      ]
+    },
+    "ActionPlanItem": {
+      "title": "ActionPlanItem",
+      "description": "Organizational improvement initiative & Gantt schedule item under a client.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Action plan item ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Parent client ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dimension": {
+          "type": "string",
+          "description": "Official climate dimension",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "itemId": {
+          "type": "number",
+          "description": "Optional linked item number"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority level",
+          "enum": ["Alta", "Media", "Baja"]
+        },
+        "activity": {
+          "type": "string",
+          "description": "Concrete action plan activity",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "objective": {
+          "type": "string",
+          "description": "SMART objective",
+          "maxLength": 500
+        },
+        "responsible": {
+          "type": "string",
+          "description": "Responsible area or role",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Start date YYYY-MM-DD",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "endDate": {
+          "type": "string",
+          "description": "End date YYYY-MM-DD",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "progress": {
+          "type": "number",
+          "description": "Completion percentage 0 to 100"
+        },
+        "phase": {
+          "type": "string",
+          "description": "Project schedule phase",
+          "enum": [
+            "Inicio / Preparación",
+            "Ejecución de Iniciativas",
+            "Monitoreo de Avance",
+            "Re-evaluación y Cierre"
+          ]
+        },
+        "kpi": {
+          "type": "string",
+          "description": "Verifiable indicator",
+          "maxLength": 300
+        },
+        "resources": {
+          "type": "string",
+          "description": "Required resources",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "dimension",
+        "priority",
+        "activity",
+        "objective",
+        "responsible",
+        "startDate",
+        "endDate",
+        "progress",
+        "phase",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII user role and workspace linkage documents."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII subcollection (info document) accessible only to owner or admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Master Admin authorization registry."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientAccount" },
+      "description": "Corporate client workspaces, licenses, and custom instrument settings."
+    },
+    "/clients/{clientId}/invitations/{invitationId}": {
+      "schema": { "$ref": "#/entities/SurveyInvitation" },
+      "description": "Single-use survey invitations belonging to a client workspace."
+    },
+    "/clients/{clientId}/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/EmployeeResponse" },
+      "description": "Confidential employee survey responses belonging to a client workspace."
+    },
+    "/clients/{clientId}/actionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/ActionPlanItem" },
+      "description": "Improvement action plans and Gantt tasks belonging to a client workspace."
+    }
+  }
+}

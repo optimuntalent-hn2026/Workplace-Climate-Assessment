@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SurveyInvitation } from '../types/auth';
 import { getStoredInvitations, createAndSendInvitations, resendReminder } from '../utils/surveyCampaignStore';
-import { Mail, Send, CheckCircle2, Clock, Users, Copy, Check, ExternalLink, RefreshCw, AlertCircle, Plus, FileText, Lock, ShieldCheck } from 'lucide-react';
+import { Mail, Send, CheckCircle2, Clock, Copy, Check, ExternalLink, Lock, ShieldCheck } from 'lucide-react';
+import { useFirebase } from '../contexts/FirebaseContext';
 
 interface ClientSurveySenderProps {
   clientId: string;
@@ -12,8 +13,8 @@ interface ClientSurveySenderProps {
 export const ClientSurveySender: React.FC<ClientSurveySenderProps> = ({
   clientId,
   companyName,
-  onOpenSurveyWithToken,
 }) => {
+  const { authReady, firebaseUser, fetchInvitationsCloud, createInvitationsCloud, resendInvitationCloud } = useFirebase();
   const [invitations, setInvitations] = useState<SurveyInvitation[]>(() => getStoredInvitations(clientId));
   const [showSendModal, setShowSendModal] = useState<boolean>(false);
   const [emailsText, setEmailsText] = useState<string>('');
@@ -25,22 +26,38 @@ export const ClientSurveySender: React.FC<ClientSurveySenderProps> = ({
   const [copiedGeneralLink, setCopiedGeneralLink] = useState<boolean>(false);
   const [sentSuccessNotice, setSentSuccessNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified || !clientId) {
+      setInvitations(getStoredInvitations(clientId));
+      return;
+    }
+    let cancelled = false;
+    fetchInvitationsCloud(clientId)
+      .then((cloudList) => {
+        if (!cancelled) {
+          setInvitations(cloudList);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser, clientId, fetchInvitationsCloud]);
+
   const completedCount = invitations.filter((i) => i.status === 'completed').length;
   const pendingCount = invitations.filter((i) => i.status === 'pending').length;
   const participationRate = invitations.length > 0 ? Math.round((completedCount / invitations.length) * 100) : 0;
 
-  const handleSendBatch = (e: React.FormEvent) => {
+  const handleSendBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailsText.trim()) return;
 
-    // Parse email entries (comma, newline or semicolon separated)
     const rawLines = emailsText.split(/[\n,;]+/);
     const recipients: { email: string; name?: string; department?: string }[] = [];
 
     for (const line of rawLines) {
       const clean = line.trim();
       if (clean && clean.includes('@')) {
-        // Check if format is "Name <email@corp.com>" or just "email@corp.com"
         const emailMatch = clean.match(/<([^>]+)>/);
         if (emailMatch) {
           recipients.push({ email: emailMatch[1].trim(), name: clean.split('<')[0].trim() });
@@ -52,28 +69,45 @@ export const ClientSurveySender: React.FC<ClientSurveySenderProps> = ({
 
     if (recipients.length === 0) return;
 
-    const res = createAndSendInvitations(clientId, companyName, recipients);
-    setInvitations(getStoredInvitations(clientId));
+    let createdCount = 0;
+    if (firebaseUser && firebaseUser.emailVerified) {
+      const created = await createInvitationsCloud(clientId, companyName, recipients);
+      createdCount = created.length;
+      const refreshed = await fetchInvitationsCloud(clientId);
+      setInvitations(refreshed);
+    } else {
+      const res = createAndSendInvitations(clientId, companyName, recipients);
+      createdCount = res.createdCount;
+      setInvitations(getStoredInvitations(clientId));
+    }
+
     setShowSendModal(false);
     setEmailsText('');
-    setSentSuccessNotice(`¡Se enviaron ${res.createdCount} invitaciones oficiales por correo exitosamente!`);
+    setSentSuccessNotice(`¡Se enviaron ${createdCount} invitaciones oficiales por correo exitosamente!`);
     setTimeout(() => setSentSuccessNotice(null), 4000);
   };
 
-  const handleResend = (id: string) => {
-    resendReminder(id);
-    setInvitations(getStoredInvitations(clientId));
+  const handleResend = async (id: string) => {
+    if (firebaseUser && firebaseUser.emailVerified) {
+      const now = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      await resendInvitationCloud(clientId, id, `${now} (Recordatorio)`);
+      const refreshed = await fetchInvitationsCloud(clientId);
+      setInvitations(refreshed);
+    } else {
+      resendReminder(id);
+      setInvitations(getStoredInvitations(clientId));
+    }
   };
 
   const handleCopyLink = (token: string) => {
-    const url = `${window.location.origin}/encuesta?token=${token}`;
+    const url = `${window.location.origin}/encuesta?c=${encodeURIComponent(clientId)}&token=${token}`;
     navigator.clipboard.writeText(url);
     setCopiedToken(token);
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
   const handleCopyPublicLink = () => {
-    const url = `${window.location.origin}/encuesta`;
+    const url = `${window.location.origin}/encuesta?c=${encodeURIComponent(clientId)}`;
     navigator.clipboard.writeText(url);
     setCopiedGeneralLink(true);
     setTimeout(() => setCopiedGeneralLink(false), 2000);

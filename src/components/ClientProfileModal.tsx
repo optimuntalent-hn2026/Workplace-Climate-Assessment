@@ -1,6 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { ClientAccount } from '../types/auth';
 import { updateClientProfile } from '../utils/authStore';
+import { useFirebase } from '../contexts/FirebaseContext';
+import { BLUEPRINT_LIMITS } from '../firebase';
 import {
   X,
   User,
@@ -65,6 +67,7 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
   client,
   onProfileUpdated,
 }) => {
+  const { firebaseUser, updateClientProfileCloud } = useFirebase();
   const [activeTab, setActiveTab] = useState<'profile' | 'password'>('profile');
 
   // Contact info
@@ -90,12 +93,11 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Handle image upload from computer (JPG, PNG, WebP, SVG)
+  // Handle image upload from computer (compressed to keep Firestore docs compact)
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Check size limit (e.g., 3MB)
     if (file.size > 3 * 1024 * 1024) {
       setErrorMessage('La imagen no debe superar los 3 MB.');
       return;
@@ -104,8 +106,40 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
     const reader = new FileReader();
     reader.onload = (uploadEvent) => {
       const dataUrl = uploadEvent.target?.result as string;
-      setAvatarUrl(dataUrl);
-      setErrorMessage(null);
+      if (!dataUrl) return;
+
+      if (file.type === 'image/svg+xml') {
+        if (dataUrl.length > BLUEPRINT_LIMITS.avatarUrlMaxLength) {
+          setErrorMessage('El SVG supera el tamaño permitido para el perfil.');
+          return;
+        }
+        setAvatarUrl(dataUrl);
+        setErrorMessage(null);
+        return;
+      }
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setAvatarUrl(dataUrl.slice(0, BLUEPRINT_LIMITS.avatarUrlMaxLength));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.78);
+        if (compressed.length > BLUEPRINT_LIMITS.avatarUrlMaxLength) {
+          setErrorMessage('La imagen procesada supera el límite permitido.');
+          return;
+        }
+        setAvatarUrl(compressed);
+        setErrorMessage(null);
+      };
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -123,7 +157,7 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
   };
 
   // Save General Profile info (Avatar + Name + Email)
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -139,23 +173,39 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
     }
 
     setIsSaving(true);
+    const nextAvatar = avatarUrl !== undefined ? avatarUrl : client.avatarUrl;
 
-    const res = updateClientProfile(client.id, {
-      contactName: contactName.trim(),
-      email: email.trim(),
-      avatarUrl: avatarUrl !== undefined ? avatarUrl : client.avatarUrl,
-    });
+    try {
+      if (firebaseUser) {
+        await updateClientProfileCloud(client.id, {
+          contactName: contactName.trim(),
+          email: email.trim().toLowerCase(),
+          avatarUrl: nextAvatar,
+        });
+      }
 
-    setIsSaving(false);
+      const res = updateClientProfile(client.id, {
+        contactName: contactName.trim(),
+        email: email.trim().toLowerCase(),
+        avatarUrl: nextAvatar,
+      });
 
-    if (res.success && res.client) {
-      onProfileUpdated(res.client);
+      const updatedClientObj: ClientAccount = res.client || {
+        ...client,
+        contactName: contactName.trim(),
+        email: email.trim().toLowerCase(),
+        avatarUrl: nextAvatar,
+      };
+
+      onProfileUpdated(updatedClientObj);
       setSuccessMessage('¡Perfil corporativo e imagen actualizados exitosamente!');
       setTimeout(() => {
         setSuccessMessage(null);
       }, 3000);
-    } else {
-      setErrorMessage(res.error || 'Error al actualizar el perfil.');
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Error al actualizar el perfil en la nube.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
