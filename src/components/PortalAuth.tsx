@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, Building, KeyRound, AlertCircle, RotateCcw, X, Check, Send, Loader2 } from 'lucide-react';
+import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, KeyRound, AlertCircle, RotateCcw, X, Check, Send } from 'lucide-react';
 import { authenticateUser, MASTER_ADMIN_CREDENTIALS, getStoredClients, requestPasswordReset, resetPasswordWithCode, PasswordResetTicket } from '../utils/authStore';
 import { AuthSession } from '../types/auth';
 import { OptimumTalentLogo } from './OptimumTalentLogo';
-import { useFirebase } from '../contexts/FirebaseContext';
-import { MASTER_ADMIN_EMAIL } from '../firebase';
 
 interface PortalAuthProps {
   portal: 'admin' | 'client';
@@ -17,7 +15,6 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
   onLoginSuccess,
   onSwitchPortal,
 }) => {
-  const { signInWithGoogle, refreshClientsFromCloud, isGoogleSigningIn, signOutFirebase } = useFirebase();
 
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
@@ -38,68 +35,6 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
   const isAdmin = portal === 'admin';
   const clients = getStoredClients();
   const activeDemoClient = clients.find((c) => c.status === 'active') || clients[0];
-
-  const handleGoogleLogin = async () => {
-    setError(null);
-    const user = await signInWithGoogle();
-    if (!user || !user.email) {
-      setError('No se pudo completar la autenticación con Google.');
-      return;
-    }
-
-    const userEmail = user.email.toLowerCase();
-
-    if (isAdmin) {
-      if (userEmail !== MASTER_ADMIN_EMAIL.toLowerCase()) {
-        await signOutFirebase();
-        setError(`Acceso restringido: El portal /admin es exclusivo para el Administrador Maestro (${MASTER_ADMIN_EMAIL}). Tu cuenta (${user.email}) no tiene privilegios maestros.`);
-        return;
-      }
-
-      onLoginSuccess({
-        user: {
-          id: user.uid,
-          name: user.displayName || MASTER_ADMIN_CREDENTIALS.name,
-          email: user.email,
-          role: 'master_admin',
-          avatarUrl: user.photoURL || undefined,
-        },
-        token: `firebase-admin-${user.uid}`,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      });
-      return;
-    }
-
-    // Client portal Google login
-    const cloudClients = await refreshClientsFromCloud();
-    const matched =
-      cloudClients.find((c) => c.email.toLowerCase() === userEmail || c.ownerUid === user.uid) ||
-      (userEmail === MASTER_ADMIN_EMAIL.toLowerCase() ? cloudClients[0] : undefined);
-
-    if (!matched) {
-      setError(`Tu cuenta Google (${user.email}) no tiene una licencia corporativa activa registrada en Firestore. Solicita el alta al Administrador Maestro (${MASTER_ADMIN_EMAIL}).`);
-      return;
-    }
-
-    if (matched.status === 'suspended') {
-      setError(`Acceso restringido: La cuenta de ${matched.companyName} fue dada de baja. Motivo: ${matched.deactivationReason || 'Consulte al Administrador Maestro.'}`);
-      return;
-    }
-
-    onLoginSuccess({
-      user: {
-        id: user.uid,
-        name: matched.contactName || user.displayName || user.email,
-        email: matched.email,
-        role: 'client',
-        companyName: matched.companyName,
-        clientId: matched.id,
-        avatarUrl: matched.avatarUrl || user.photoURL || undefined,
-      },
-      token: `firebase-client-${user.uid}`,
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-    });
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,14 +57,6 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
     setEmail(MASTER_ADMIN_CREDENTIALS.email);
     setPassword(MASTER_ADMIN_CREDENTIALS.password);
     setError(null);
-  };
-
-  const handleFillDemoClient = () => {
-    if (activeDemoClient) {
-      setEmail(activeDemoClient.email);
-      setPassword(activeDemoClient.password);
-      setError(null);
-    }
   };
 
   const handleOpenForgot = () => {
@@ -220,40 +147,6 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
             </div>
           )}
 
-          {/* Primary Google Sign-In (Firebase Auth) */}
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            disabled={isGoogleSigningIn}
-            className="w-full py-2.5 px-4 bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 mb-4"
-          >
-            {isGoogleSigningIn ? (
-              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-            ) : (
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-              </svg>
-            )}
-            <span>
-              {isGoogleSigningIn
-                ? 'Conectando con Google...'
-                : isAdmin
-                ? 'Acceder con Google (Firebase Auth)'
-                : 'Continuar con Google (Firebase Auth)'}
-            </span>
-          </button>
-
-          <div className="relative flex py-2 items-center mb-4">
-            <div className="flex-grow border-t border-slate-700" />
-            <span className="shrink mx-3 text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-              o acceso por credencial corporativa
-            </span>
-            <div className="flex-grow border-t border-slate-700" />
-          </div>
-
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
@@ -315,12 +208,12 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
             </button>
           </form>
 
-          {/* Quick-fill Demo Account Button */}
-          <div className="mt-6 pt-5 border-t border-slate-700/60">
-            <span className="block text-[11px] text-slate-400 mb-2 font-medium text-center">
-              Acceso rápido con credenciales de prueba:
-            </span>
-            {isAdmin ? (
+          {/* Quick-fill Demo Account Button (Master Admin only) */}
+          {isAdmin && (
+            <div className="mt-6 pt-5 border-t border-slate-700/60">
+              <span className="block text-[11px] text-slate-400 mb-2 font-medium text-center">
+                Acceso rápido con credenciales de prueba:
+              </span>
               <button
                 type="button"
                 onClick={handleFillDemoAdmin}
@@ -332,24 +225,12 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
                 </div>
                 <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded font-medium">Autocompletar</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleFillDemoClient}
-                className="w-full py-2 px-3 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/80 rounded-xl text-xs text-slate-200 flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2 truncate">
-                  <Building className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                  <span className="font-mono text-[11px] truncate text-slate-200">{activeDemoClient?.email || 'rh@innovatech.com'}</span>
-                </div>
-                <span className="text-[10px] bg-teal-500/20 text-teal-300 px-1.5 py-0.5 rounded font-medium shrink-0 ml-2">Autocompletar</span>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Switch Portal Link */}
-          <div className="mt-5 text-center">
-            {isAdmin ? (
+          {/* Switch Portal Link (only shown on Admin login to return to Client) */}
+          {isAdmin && (
+            <div className="mt-5 text-center">
               <button
                 type="button"
                 onClick={() => onSwitchPortal('client')}
@@ -357,16 +238,8 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
               >
                 ¿Eres cliente de una empresa? Acceder por <strong className="text-white underline">/cliente</strong>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onSwitchPortal('admin')}
-                className="text-xs text-slate-400 hover:text-teal-400 transition-colors inline-flex items-center gap-1 cursor-pointer"
-              >
-                ¿Eres Administrador Maestro? Acceder por <strong className="text-white underline">/admin</strong>
-              </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Footer info */}

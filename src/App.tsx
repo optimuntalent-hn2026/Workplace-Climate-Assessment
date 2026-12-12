@@ -8,6 +8,7 @@ import { EmployeeSurveyView } from './components/EmployeeSurveyView';
 import { EmployeeResponse } from './types/climate';
 import { generarMuestraCorporativa } from './data/instrumentoOficial';
 import { useFirebase } from './contexts/FirebaseContext';
+import { Lock } from 'lucide-react';
 
 export type PortalType = 'admin' | 'client' | 'survey';
 
@@ -209,15 +210,6 @@ export default function App() {
           </div>
           <div className="flex items-center gap-3">
             <button
-              onClick={() => switchPortal('admin')}
-              className={`hover:text-white transition-colors cursor-pointer ${
-                currentPortal === 'admin' ? 'text-amber-400 font-bold' : ''
-              }`}
-            >
-              Portal Maestro (/admin)
-            </button>
-            <span>·</span>
-            <button
               onClick={() => switchPortal('client')}
               className={`hover:text-white transition-colors cursor-pointer ${
                 currentPortal === 'client' ? 'text-teal-400 font-bold' : ''
@@ -240,6 +232,20 @@ export default function App() {
           onLoginSuccess={handleLoginSuccess}
           onSwitchPortal={(p) => switchPortal(p)}
         />
+
+        <button
+          type="button"
+          onClick={() => switchPortal(currentPortal === 'admin' ? 'client' : 'admin')}
+          aria-label={currentPortal === 'admin' ? 'Ir a Portal Clientes' : 'Acceso restringido'}
+          title={currentPortal === 'admin' ? 'Volver a /cliente' : 'Acceso restringido'}
+          className={`fixed bottom-4 right-4 z-50 p-2.5 rounded-full border backdrop-blur-md shadow-lg transition-all cursor-pointer ${
+            currentPortal === 'admin'
+              ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
+              : 'bg-slate-900/80 border-slate-700/80 text-slate-400 hover:text-white hover:border-slate-500'
+          }`}
+        >
+          <Lock className="w-4 h-4" />
+        </button>
       </div>
     );
   }
