@@ -116,13 +116,14 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
       <div className="relative w-full max-w-md">
         {/* Brand Header */}
         <div className="text-center mb-6">
-          <div className="flex justify-center mb-3">
-            <OptimumTalentLogo size="lg" variant="dark" />
+          <div className="flex items-center justify-center gap-3 mb-3">
+            <OptimumTalentLogo size="lg" variant="dark" showText={false} />
+            <span className="text-left text-base sm:text-lg font-extrabold text-white leading-snug tracking-tight">
+              Workplace Climate Assessment{' '}
+              <span className="text-teal-400 font-semibold">by Optimun Talent</span>
+            </span>
           </div>
 
-          <div className="mt-2 text-xs font-semibold text-teal-400 tracking-wider uppercase">
-            Workplace Climate Assessment
-          </div>
           <h1 className="text-xl font-bold text-white tracking-tight mt-1">
             {isAdmin ? 'Portal del Administrador Maestro' : 'Portal de Clientes Corporativos'}
           </h1>
@@ -131,11 +132,6 @@ export const PortalAuth: React.FC<PortalAuthProps> = ({
               ? 'Control central de clientes, vigencias de 6 meses o 1 año y altas/bajas.'
               : 'Acceso a diagnósticos psicométricos, reportes y planes de mejora.'}
           </p>
-
-          {/* Independent URL indicator */}
-          <div className="mt-2 text-[11px] font-mono text-slate-400">
-            URL Independiente: <span className="text-teal-300 bg-slate-800 px-2 py-0.5 rounded font-bold">{isAdmin ? '/admin' : '/cliente'}</span>
-          </div>
         </div>
 
         {/* Card */}
